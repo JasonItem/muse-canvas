@@ -1,0 +1,8 @@
+{
+  "description": "An infinite canvas workflow app for Muse: build node workflows (text / image / image generation / video / skill / result), reference upstream outputs with @, run nodes in order, and let Muse execute them and fill results back. Includes a built-in image library (upload your own).",
+  "entry": "client/dist/index.html",
+  "name": "无限画布",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "muse-canvas"
+}
