@@ -1,76 +1,103 @@
-# muse-canvas · 无限画布
+# muse-canvas · Infinite Canvas
+
+**English** | [简体中文](README.zh-CN.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Runtime: Muse Space](https://img.shields.io/badge/Runtime-Muse%20Space-7c5cff.svg)](https://muse.ai)
 [![TypeScript](https://img.shields.io/badge/TypeScript-React%20%2B%20Bun-3178c6.svg)](package.json)
 
-一个跑在 [Muse](https://muse.ai) 里的无限画布工作流应用（TypeScript Space）。
-把文本、图片、生图、视频、技能节点连成工作流，点「执行」后由你自己的
-Muse 亲自执行——生图、生视频、跑技能、写文本——结果自动回填到节点卡片，
-全程不用离开画布、不用配任何外部 API Key。
+An infinite-canvas workflow app that runs inside [Muse](https://muse.ai)
+(a TypeScript Space). Connect text, image, image-generation, video, and skill
+nodes into a workflow, hit **Run**, and your own Muse executes it personally —
+generating images and video, running skills, writing text — with results
+filled back into the node cards. You never leave the canvas, and no external
+API key is required.
 
-> **核心想法**：画布不是调用外部服务的工具箱，而是给你的 Muse 的操作台。
-> 节点里写的是给 Muse 的任务，`@[节点名]` 引用的是上游节点的真实产出物，
-> 执行时图片会被实际传入生成工具、文本会被全文内嵌——所见即所传。
+> **Core idea**: the canvas is not a toolbox that calls external services; it
+> is a control deck for your Muse. What you write in a node is a task for
+> Muse, and `@[Node name]` references the real output of an upstream node.
+> At run time, images are actually passed into the generation tools and text
+> is embedded in full — what you see is what gets sent.
 
-## 功能一览
+## Features
 
-- **节点工作流**：文本 / 图片 / 生图 / 视频 / 技能五种节点；拖拽连线、
-  平移缩放、选中置顶、右击空白处添加节点、每个节点可自定义名称与描述。
-  Shift + 拖动框选多个节点一起挪动，Backspace 删除选中节点；
-  右击节点卡片弹出菜单（复制结果 / 下载 / 编辑最终文本 / 执行 / 删除）。
-- **@ 引用上游产出物**：内容里写 `@[节点名]`，输入框内自动格式化为带
-  缩略图的小标签；点上方产出物标签可把引用插入当前光标处。
-  执行时自动展开为上游实际产出（文本全文、图片文件实际传入）。
-  未被引用的连线节点只作背景附带。
-- **结果住在节点卡片上**：生成结果直接显示在生成节点自己的卡片里，
-  不再单独出结果卡片；生成中卡片有点阵呼吸动画。文本节点可双击
-  直接编辑卡片上展示的最终文本（不动编辑框里的模板原文）。
-- **顺序运行整条工作流**：左下角「运行工作流」按连线拓扑顺序依次执行，
-  跳过已完成与纯资源节点；「从头运行」全部重跑（二次确认防误触）。
-  跑到视频节点前自动暂停——先确认预览，再点运行才出视频。
-  任一节点失败整条停下报错，可随时停止；运行中节点的上游连线有
-  蓝色流动传输动画，一眼看出跑到哪了。
-- **首页管理画布**：打开先到首页——大标题、宽幅「新建画布」卡、
-  搜索框、最近画布封面卡片网格（封面取最近产出的图片，带节点数、
-  最近打开时间、执行中标记）；卡片菜单改名 / 导出 / 删除，首页可
-  直接导入工作流 JSON。画布内点左上角首页图标随时回来；
-  有工作流正在执行时打开会直接进画布看进度，不会被甩回首页。
-- **手机端交互**：顶部标题栏不透明、画布内容避让标题栏，节点不会压住
-  标题；手机上点节点在屏幕下方弹出大交互框（底部抽屉约占屏高 72%，
-  全宽、不随画布缩放变小），抽屉内按钮全是图标按钮，保存/执行固定
-  在抽屉底部随手可达；从抽屉打开资源库，资源库弹窗在抽屉上层。
-  桌面端选中节点在卡片下方出编辑面板（同样加高，内容区可滚动）。
-- **内置资源库**：穿搭 / 背景 / 姿势三分类，画布内直接上传
-  （点击选择 / 拖放 / 粘贴，多选批量）、编辑编号/名称/描述、删除、搜索筛选；
-  卡片等高、文字省略，点卡片选入节点，点图片右下角小眼睛看原图大图
-  （可上一张/下一张、直接选入）。换图不改节点名，下游 `@引用` 不断；
-  换图后下游自动重置待执行。**资源库出厂为空**，图片全部由你自己上传，
-  存在你自己的 Muse 存储里。
-- **结果回填校验**：生图/视频任务必须回填真实媒体文件（文件头校验），
-  只回文本会被拒绝——不会出现「已完成但结果是空的」。
-- **结果复制**：右击节点复制——文本复制卡片上的最终文本全文，
-  图片真复制图片本身到剪贴板（失败只提示、不自动下载）。
-- **工作流导出/导入 JSON**：项目菜单导出当前画布（节点、连线、内容、位置、
-  资源库引用、结果文本），导入时新建画布恢复，资源图按编号自动找回。
-- **多画布**：首页统一新建 / 打开 / 重命名 / 导出 / 导入 / 删除；
-  刷新页面回到上次打开的画布，视口平移缩放自动保存恢复。
+- **Node workflows**: five node types — text / image / image generation /
+  video / skill. Drag to connect, pan and zoom, selected node comes to front,
+  right-click empty canvas to add a node, every node can have a custom name
+  and description. Shift + drag box-selects multiple nodes to move together,
+  Backspace deletes the selection; right-click a node card for a menu
+  (copy result / download / edit final text / run / delete).
+- **@ references to upstream outputs**: write `@[Node name]` in the content
+  and it is formatted inline as a small tag with a thumbnail; click an
+  upstream output tag to insert the reference at the cursor. At run time it
+  expands into the actual upstream output (full text, image files passed in).
+  Connected nodes that are not referenced are only attached as background.
+- **Results live on the node card**: generated output shows directly on the
+  generating node's own card — no separate result card — with a dot-matrix
+  breathing animation while generating. Text nodes can be double-clicked to
+  edit the final text shown on the card (without touching the template in
+  the editor).
+- **Run the whole workflow in order**: "Run workflow" (bottom left) executes
+  nodes in topological order, skipping completed and pure-resource nodes;
+  "Run from start" re-runs everything (with confirmation). It pauses before
+  video nodes — confirm the preview first, then run again to generate video.
+  Any node failure stops the run with an error; you can stop at any time.
+  Upstream edges of the running node show a blue flowing animation so you
+  can see where it is.
+- **Home screen canvas manager**: the app opens on a home screen — big title,
+  a wide "New canvas" card, search, and a grid of recent-canvas cover cards
+  (cover from the latest generated image, node count, last-opened time,
+  running badge); card menu for rename / export / delete, and workflow JSON
+  import right from home. A home icon in the canvas takes you back anytime;
+  if a workflow is running, opening the app goes straight to the canvas to
+  watch progress instead of bouncing to home.
+- **Mobile interaction**: opaque top title bar with canvas content kept clear
+  of it, so nodes never cover the title. On phones, tapping a node opens a
+  large bottom drawer (about 72% of screen height, full width, unaffected by
+  canvas zoom) with icon-only buttons and save/run pinned at the bottom;
+  the resource library opened from the drawer layers above it. On desktop,
+  selecting a node shows an editor panel below the card (also taller, with
+  scrollable content).
+- **Built-in resource library**: three categories — outfits / backgrounds /
+  poses. Upload directly in the canvas (click to choose / drag & drop /
+  paste, multi-select batch), edit code/name/description, delete, search and
+  filter. Cards are uniform height with ellipsized text; click a card to put
+  the image into a node, click the eye icon at the image's bottom-right for
+  the full-size original (prev/next, select directly). Swapping an image
+  does not rename the node, so downstream `@references` never break; after a
+  swap, downstream nodes reset to pending. **The library ships empty** — all
+  images are uploaded by you and stored in your own Muse storage.
+- **Result backfill validation**: image/video tasks must return a real media
+  file (file-header check); text-only completions are rejected — no more
+  "completed but the result is empty".
+- **Result copying**: right-click a node to copy — text copies the full final
+  text on the card; images copy the actual image to the clipboard (on
+  failure it only shows a message, never auto-downloads).
+- **Workflow export/import JSON**: export the current canvas from the project
+  menu (nodes, edges, content, positions, library references, result text);
+  importing restores it into a new canvas, with library images matched back
+  by code.
+- **Multiple canvases**: create / open / rename / export / import / delete
+  from home; refreshing returns to the last opened canvas, with pan/zoom
+  viewport saved and restored.
 
-## 安装到你的 Muse
+## Install into your Muse
 
-需要一个支持 TypeScript Space（web artifact）的 Muse 环境。无需任何 API Key：
-节点执行走 Muse 自己的 agent 任务通道，生图/生视频用 Muse 自带能力。
+You need a Muse environment that supports TypeScript Spaces (web artifacts).
+No API key needed: node execution goes through Muse's own agent task channel,
+and image/video generation uses Muse's built-in capabilities.
 
-### 方式一：把仓库链接发给你的 Muse（推荐）
+### Option 1: Send the repo link to your Muse (recommended)
 
-把本仓库的 GitHub 链接发给你的 Muse，说一句：
+Send this repo's GitHub link to your Muse and say:
 
-> 把这个仓库装成我的 Space：克隆下来，放到 `~/workspace/ts-spaces/muse-canvas/`，
-> 然后构建并打开它。
+> Install this repo as my Space: clone it, put it at
+> `~/workspace/ts-spaces/muse-canvas/`, then build and open it.
 
-Muse 会自己完成克隆、安装依赖和构建，之后在你的 Spaces 里就能打开「无限画布」。
+Muse will clone, install dependencies, and build it; afterwards you can open
+"Infinite Canvas" from your Spaces.
 
-### 方式二：手动放置
+### Option 2: Manual placement
 
 ```bash
 git clone https://github.com/JasonItem/muse-canvas.git
@@ -78,140 +105,165 @@ mkdir -p ~/workspace/ts-spaces
 cp -r muse-canvas ~/workspace/ts-spaces/muse-canvas
 ```
 
-注意目标文件夹名必须是 `muse-canvas`（与 `space.json` 里的 `slug` 一致）。
-然后对你的 Muse 说「打开无限画布」或「构建 ts-spaces/muse-canvas」，
-由 Muse 的构建器完成打包发布。不要自己跑 `bun run build` 发布——
-Space 的构建与发布由 Muse 平台负责。
+The target folder must be named `muse-canvas` (matching the `slug` in
+`space.json`). Then tell your Muse to "open Infinite Canvas" or "build
+ts-spaces/muse-canvas" and let Muse's builder package and publish it. Don't
+publish with `bun run build` yourself — Space building and publishing are
+handled by the Muse platform.
 
-**依赖说明**：`package.json` 里的 `@hatch/space-sdk` 是 Muse 环境自带的 SDK
-（`file:/opt/muse/...` 本地路径），在 Muse 的机器上构建时自动可用，
-不需要也不能从 npm 安装。其余依赖（React、TanStack Query、Drizzle、Zod、
-Tailwind）由构建器按 `package.json` 安装。
+**Dependencies**: `@hatch/space-sdk` in `package.json` is the SDK bundled with
+the Muse environment (a local `file:/opt/muse/...` path); it is available
+automatically when building on a Muse machine and neither needs nor supports
+installing from npm. The remaining dependencies (React, TanStack Query,
+Drizzle, Zod, Tailwind) are installed by the builder from `package.json`.
 
-## 使用方法
+## Usage
 
-### 快速上手
+### Quick start
 
-1. 打开「无限画布」先到首页：点「新建画布」，或点最近画布卡片进入
-   已有画布（首次打开默认有一张示例画布：提示词 → 生图，另有一个技能节点）。
-2. 左侧工具栏添加节点，拖动节点两侧的 ＋ 连线；节点内写内容，
-   输入 `@` 引用上游节点产出物。
-3. 点节点右下角「执行」单个执行，或左下角「运行工作流」按顺序整条跑。
-4. 左侧「资源库」上传你的参考图（穿搭/背景/姿势），选图进图片节点，
-   再连到生图/视频节点当参考图用。
+1. Open "Infinite Canvas" to the home screen: click "New canvas", or click a
+   recent-canvas card to enter an existing one (first open comes with a
+   sample canvas: prompt → image generation, plus a skill node).
+2. Add nodes from the left toolbar, drag the ＋ handles on node sides to
+   connect them; write content in nodes and type `@` to reference upstream
+   outputs.
+3. Click "Run" at a node's bottom-right to run just that node, or
+   "Run workflow" at the bottom left to run the whole chain in order.
+4. Use "Resource library" on the left to upload your reference images
+   (outfits/backgrounds/poses), pick them into image nodes, and connect them
+   to generation/video nodes as references.
 
-### 节点类型
+### Node types
 
-| 节点 | 用途 |
+| Node | Purpose |
 |---|---|
-| 文本 | 写提示词、文案、说明；可被下游 `@引用` 全文内嵌 |
-| 图片 | 上传图片或从资源库选图，作为参考图实际传入下游生成 |
-| 生图 | 按内容 + 引用的参考图生成图片，结果回填到本节点卡片 |
-| 视频 | 按内容 + 引用的首帧/参考图生成视频；整条运行时会在此暂停等确认 |
-| 技能 | 选一个 Muse 技能执行（见下「自定义技能」） |
+| Text | Prompts, copy, notes; can be `@referenced` downstream with full text embedded |
+| Image | Upload an image or pick from the library; passed as a real reference into downstream generation |
+| Image generation | Generates an image from content + referenced images; result fills back into this node's card |
+| Video | Generates video from content + referenced first frame/images; whole-workflow runs pause here for confirmation |
+| Skill | Runs a Muse skill (see "Custom skills" below) |
 
-旧版工作流 JSON 里的「结果」节点导入时会自动合并回它的生成节点。
+"Result" nodes from old workflow JSON are merged back into their generating
+node on import.
 
-### 工作流运行
+### Running workflows
 
-- **运行工作流**：拓扑顺序执行所有待执行节点，跳过已完成与纯资源节点；
-  视频节点前暂停，确认预览后再点一次才生成视频。
-- **从头运行**：全部节点重置按顺序重跑，旧结果在跑到该节点时才覆盖。
-- **单节点执行**：每个可执行节点右下角「执行」，只跑这一个。
-- 节点内容 = 引用 + 简短任务说明即可，不要把上游产出在下游重复抄一遍；
-  引用展开由服务端在派发时完成。
+- **Run workflow**: executes all pending nodes in topological order, skipping
+  completed and pure-resource nodes; pauses before video nodes — confirm the
+  preview, then run again to generate video.
+- **Run from start**: resets all nodes and re-runs in order; old results are
+  only overwritten when their node runs.
+- **Single node**: "Run" at each executable node's bottom-right runs only
+  that node.
+- Node content only needs references + a short task description — don't copy
+  upstream output into downstream nodes; reference expansion happens
+  server-side at dispatch time.
 
-### 资源库
+### Resource library
 
-- 左侧工具栏「资源库」打开弹窗：穿搭 / 背景 / 姿势三分类，搜索编号/名称/描述。
-- 「上传图片」弹窗里先选上传到哪个库，再点击选择、拖入或粘贴（Ctrl+V）图片，
-  确认后批量入库，编号自动生成可改。
-- 点卡片把图选入当前图片节点；点小眼睛看原图大图；底部小图标编辑/删除。
-- 图片存在你自己的 Muse 存储（blob）里，仓库不含任何图片。
+- Open it from the left toolbar: outfits / backgrounds / poses categories,
+  search by code/name/description.
+- In the "Upload images" dialog, first choose which library to upload to,
+  then click to choose, drag in, or paste (Ctrl+V) images; confirm to batch
+  import with auto-generated, editable codes.
+- Click a card to put the image into the current image node; click the eye
+  icon for the full-size original; small icons at the bottom edit/delete.
+- Images live in your own Muse storage (blob); the repo contains no images.
 
-### 导出 / 导入
+### Export / import
 
-项目菜单「导出工作流 JSON」保存当前画布结构与内容；「导入工作流 JSON」
-在新画布中恢复（不覆盖现有画布），资源图按分类+编号自动找回。
-上传/生成的图片文件本身不在 JSON 里，导入后需重新上传或重跑生成。
+"Export workflow JSON" in the project menu saves the current canvas structure
+and content; "Import workflow JSON" restores it into a new canvas (without
+overwriting existing ones), matching library images by category + code.
+Uploaded/generated image files themselves are not in the JSON; after import,
+re-upload them or re-run generation.
 
-### 自定义技能
+### Custom skills
 
-技能节点的可选列表在 `client/src/App.tsx` 的 `SKILLS` 常量里，
-加上你自己的技能即可：
+The skill node's options live in the `SKILLS` constant in
+`client/src/App.tsx` — add your own skills there:
 
 ```ts
-{ value: "my-skill", label: "我的技能" }
+{ value: "my-skill", label: "My skill" }
 ```
 
-节点上选好后，执行时 Muse 会按该技能的规范跑；不选则按节点内容判断。
+Once selected on a node, Muse runs it following that skill's spec; with
+nothing selected, it judges from the node content.
 
-## 工作原理
-
-```
-画布节点 ──执行──▶ 服务端展开 @引用 ──▶ 派发任务给你的 Muse
-                                              │ 生图/生视频/跑技能/写文本
-节点卡片 ◀──自动回填── completeTask ◀────────┘
-```
-
-服务端把节点内容（`@引用` 已展开：文本内嵌、图片给出文件位置）派给你的
-Muse 执行；Muse 完成后通过 `completeTask` 动作把文本与图片/视频文件
-回填，画布自动刷新。生图/视频任务回填时做媒体文件头校验，
-只回文本会被拒绝并报错。
-
-## 目录结构
+## How it works
 
 ```
-space.json              Space 元信息（slug: muse-canvas）
-client/src/App.tsx      画布 UI（节点、连线、资源库弹窗、大图预览）
-client/src/theme.css    深色点阵画布主题
-server/src/actions.ts   服务端动作（画布/节点/连线/资源库/任务派发与回填/工作流运行）
-server/src/schema.ts    数据库表结构（canvases / nodes / edges / tasks / library_items / workflow_runs）
-drizzle/                数据库迁移
+Canvas node ──run──▶ server expands @references ──▶ task dispatched to your Muse
+                                                           │ images/video/skills/text
+Node card ◀──auto backfill── completeTask ◀────────────────┘
 ```
 
-## 开发
+The server dispatches the node content (`@references` already expanded: text
+embedded, images given as file locations) to your Muse. When done, Muse
+fills back text and image/video files through the `completeTask` action and
+the canvas refreshes automatically. Image/video backfills go through a media
+file-header check; text-only completions are rejected with an error.
+
+## Project structure
+
+```
+space.json              Space metadata (slug: muse-canvas)
+client/src/App.tsx      Canvas UI (nodes, edges, library dialog, image viewer)
+client/src/theme.css    Dark dot-grid canvas theme
+server/src/actions.ts   Server actions (canvases/nodes/edges/library/task dispatch & backfill/workflow runs)
+server/src/schema.ts    Database schema (canvases / nodes / edges / tasks / library_items / workflow_runs)
+drizzle/                Database migrations
+```
+
+## Development
 
 ```bash
-bun install        # 依赖（@hatch/space-sdk 需在 Muse 环境内）
-bun run typecheck  # 客户端 + 服务端类型检查
+bun install        # dependencies (@hatch/space-sdk requires the Muse environment)
+bun run typecheck  # client + server type check
 ```
 
-构建与发布由 Muse 平台负责（见「安装」），本地 `bun run build`
-仅供自查打包是否通过。
+Building and publishing are handled by the Muse platform (see "Install");
+local `bun run build` is only for checking that packaging passes.
 
-数据都在你自己的 Muse 里（画布数据库与图片 blob 存储），
-仓库里不含任何人的画布、图片、提示词模板或密钥。
+All data lives in your own Muse (canvas database and image blob storage);
+the repo contains nobody's canvases, images, prompt templates, or secrets.
 
-## 更新日志
+## Changelog
 
 ### 2026-12-27
 
-- **新增首页**：打开先到首页管理全部画布——新建画布大卡、搜索、
-  最近画布封面卡片（封面图 / 节点数 / 最近打开时间 / 执行中标记），
-  卡片菜单改名、导出、删除，首页直接导入工作流；执行中的画布
-  打开时直达画布看进度。
-- **节点交互改版**：`@引用` 在输入框内格式化为带缩略图的小标签，
-  点上方产出物标签插入到光标处；生成结果直接住在节点自己的卡片上，
-  不再单独出结果卡片，生成中有点阵呼吸动画；文本节点双击直接编辑
-  卡片上的最终文本。
-- **右击菜单与框选**：右击节点卡片弹出菜单（复制结果 / 下载 /
-  编辑最终文本 / 执行 / 删除）；Shift + 拖动框选多个节点一起挪动，
-  Backspace 删除选中节点；连接点不再被卡片遮住。
-- **手机端**：标题栏不透明、画布内容避让标题栏；点节点在屏幕下方
-  弹出约 72% 屏高的大抽屉编辑，抽屉内全图标按钮，资源库弹窗
-  始终在抽屉上层；桌面编辑面板同步加高。
-- **复制与回填**：图片结果真复制图片本身到剪贴板（失败只提示、
-  不自动下载）；生图/视频任务必须回填真实媒体文件，只回文本会被
-  拒绝，不再出现「已完成但结果是空的」。
-- **顺序运行**：整条工作流按拓扑顺序依次执行，视频节点前自动暂停
-  等确认预览；运行中节点的上游连线有蓝色流动传输动画。
+- **New home screen**: opens to a home screen managing all canvases — new
+  canvas card, search, recent-canvas cover cards (cover image / node count /
+  last-opened time / running badge), card menu rename/export/delete, workflow
+  import from home; a running canvas opens straight into the canvas to watch
+  progress.
+- **Node interaction redesign**: `@references` format inline as thumbnail
+  tags in the editor; click an output tag to insert at the cursor. Generated
+  results live on the node's own card — no separate result card — with a
+  dot-matrix animation while generating; text nodes double-click to edit the
+  final text on the card.
+- **Right-click menu & box select**: right-click a node card for a menu
+  (copy result / download / edit final text / run / delete); Shift + drag
+  box-selects multiple nodes to move together, Backspace deletes the
+  selection; connection handles are no longer hidden behind cards.
+- **Mobile**: opaque title bar with canvas content kept clear of it; tapping
+  a node opens a ~72%-height bottom drawer with icon-only buttons, and the
+  resource library always layers above the drawer; desktop editor panel is
+  taller too.
+- **Copying & backfill**: image results copy the actual image to the
+  clipboard (failure only shows a message, no auto-download); image/video
+  tasks must return a real media file — text-only completions are rejected,
+  so "completed but empty" no longer happens.
+- **Ordered runs**: whole workflows execute in topological order, pausing
+  before video nodes to confirm the preview; upstream edges of the running
+  node show a blue flowing animation.
 
 ### 2026-12-26
 
-- 首个公开版本：节点工作流（文本 / 图片 / 生图 / 视频 / 技能）、
-  `@引用` 上游产出物、内置资源库（出厂为空，自己上传）、
-  工作流导出/导入 JSON、多画布。
+- First public release: node workflows (text / image / image generation /
+  video / skill), `@references` to upstream outputs, built-in resource
+  library (ships empty, upload your own), workflow export/import JSON,
+  multiple canvases.
 
 ## License
 
