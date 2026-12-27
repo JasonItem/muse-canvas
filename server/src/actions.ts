@@ -32,11 +32,11 @@ function requireWrite(ctx: Ctx) {
   if (!canWrite(ctx)) throw new Error("当前权限只能查看，不能修改画布");
 }
 
-// Remember which canvas the user is on. The client keeps the current canvas
-// only in memory, so any page reload (the shell reloads the page while a
-// workflow executes) used to fall back to the first canvas ever created
-// getState's default is now the
-// most recently opened canvas. Best-effort: never fail the real operation.
+// Remember which canvas the user is on. A page reload (the shell reloads
+// the page while a workflow executes) must land back on the canvas the
+// user last opened or ran, not the first canvas ever created. getState's
+// default is the most recently opened canvas. Best-effort: never fail
+// the real operation.
 async function markCanvasOpened(ctx: Ctx, canvasId: number) {
   try {
     await ctx.db<typeof schema>().update(schema.canvases)
@@ -46,7 +46,17 @@ async function markCanvasOpened(ctx: Ctx, canvasId: number) {
 
 async function mediaUrl(ctx: Ctx, key: string | null): Promise<string | null> {
   if (!key) return null;
-  try { return await ctx.blobs.getUrl(key); } catch { return `./blobs/${key}`; }
+  try { return await ctx.blobs.getUrl(key); } catch {
+    // getUrl 不可用时的兜底必须与平台 blob 路由同格式：key 的
+    // base64url（无填充）单段路径。直接拼原始 key（含斜杠）会
+    // 404，节点图片全裂。
+    const bytes = new TextEncoder().encode(key);
+    let binary = "";
+    for (const b of bytes) binary += String.fromCharCode(b);
+    const encoded = btoa(binary)
+      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return `./blobs/${encoded}`;
+  }
 }
 
 // 节点名是工作流的引用键（下游内容里写 @[背景]）。换图绝不能改节点名，
@@ -55,7 +65,7 @@ async function mediaUrl(ctx: Ctx, key: string | null): Promise<string | null> {
 // 节点曾被改名也能按上游来源分类解析到正确资源节点。
 const CATEGORY_REF_ALIASES: Record<string, string> = {
   "穿搭": "outfit", "背景": "background", "姿势": "pose",
-  "穿搭参考图": "outfit", "背景参考图": "background",
+  "穿搭参考图": "outfit", "背景参考图": "background", "姿势参考图": "pose",
 };
 
 // 「编号 资源名」标签；条目名本身就是编号时不重复（如 NPF-01）。
@@ -64,9 +74,9 @@ function libraryLabel(item: { code: string; title: string }): string {
     ? item.title : `${item.code} ${item.title}`;
 }
 
-// 修复选图改名留下的断引用：下游写 @[背景]、画布上却没有这个名字的
+// 修复旧版选图改名留下的断引用：下游写 @[背景]、画布上却没有这个名字的
 // 节点时，若该下游的直接上游里恰有一个资源节点（分类对得上，或名字是
-// 自动生成的「编号 资源名」），把它的名字恢复为被引用的名字。
+// 旧版自动生成的「编号 资源名」），把它的名字恢复为被引用的名字。
 // 幂等，打开画布/执行前跑。
 async function healBrokenResourceRefs(ctx: Ctx, canvasId: number): Promise<number> {
   const db = ctx.db<typeof schema>();
@@ -109,11 +119,10 @@ async function healBrokenResourceRefs(ctx: Ctx, canvasId: number): Promise<numbe
   }
   return healed;
 }
-
 // 换图后下游重置：参考图换了，基于旧图产出的下游节点若还标着已完成，
-// 顺序运行会跳过它们、结果还是旧图的。把连线下游的可执行节点
-// （已完成/失败）重置待执行，保留已产出结果图片与文本、跑到时覆盖；
-// 结果节点与运行中节点不动。
+// 顺序运行会跳过它们、结果还是旧图的，看着像换图没生效。把连线下游的
+// 可执行节点（已完成/失败）重置待执行，保留已产出结果图片与文本、
+// 跑到时覆盖；结果节点与运行中节点不动。
 async function resetDownstreamAfterImageChange(
   ctx: Ctx, canvasId: number, nodeId: number,
 ): Promise<void> {
@@ -152,15 +161,13 @@ async function ensureSeed(ctx: Ctx) {
   const seed: Array<typeof schema.nodes.$inferInsert> = [
     { canvasId: canvas.id, type: "text", title: "提示词", description: "给下游节点的提示词输入", content: "在这里写提示词，连到生图 / 视频 / 技能节点，再点「执行」。", x: 24, y: 24 },
     { canvasId: canvas.id, type: "image_gen", title: "生图", description: "按上游提示词或参考图生成图片", content: "", x: 24, y: 300 },
-    { canvasId: canvas.id, type: "result", title: "结果", description: "上游节点执行结果回填到这里", content: "", x: 24, y: 560 },
-    { canvasId: canvas.id, type: "skill", title: "技能", description: "调用你的 Muse 技能执行", content: "写清这次要技能做什么", skill: "", x: 364, y: 300 },
+    { canvasId: canvas.id, type: "skill", title: "技能", description: "调用一个 Muse 技能执行（在编辑面板里选技能，不选则按内容判断）", content: "在这里写清要技能做什么，输入 @ 可引用上游产出物。", skill: "", x: 364, y: 300 },
   ];
   const inserted = await db.insert(schema.nodes).values(seed).returning();
-  const [a, b, c] = inserted;
-  if (a && b && c) {
+  const [a, b] = inserted;
+  if (a && b) {
     await db.insert(schema.edges).values([
       { canvasId: canvas.id, fromNodeId: a.id, toNodeId: b.id },
-      { canvasId: canvas.id, fromNodeId: b.id, toNodeId: c.id },
     ]);
   }
 }
@@ -194,10 +201,6 @@ async function failTaskRow(ctx: Ctx, taskId: number, error: string) {
     .where(eq(schema.tasks.id, taskId));
   await db.update(schema.nodes).set({ status: "failed", resultText: error, updatedAt: new Date() })
     .where(eq(schema.nodes.id, t.nodeId));
-  if (t.resultNodeId) {
-    await db.update(schema.nodes).set({ status: "failed", resultText: error, updatedAt: new Date() })
-      .where(eq(schema.nodes.id, t.resultNodeId));
-  }
   // 整条工作流运行中某节点失败：停下整条，后面的节点不再执行。
   const runs = await db.select().from(schema.workflowRuns)
     .where(and(eq(schema.workflowRuns.canvasId, t.canvasId), eq(schema.workflowRuns.status, "running")));
@@ -235,10 +238,10 @@ function sniffMediaMime(b: Uint8Array): string | null {
 
 /**
  * Heal result backfill gaps on canvas open: a finished task that carried
- * media must show it on BOTH the generating node and its downstream
- * result node(s); a finished image/video task that carried NO media is
- * not a success — mark it failed so it can be re-run instead of showing
- * 已完成 with an empty result box.
+ * media must show it on the generating node's own card (results live in
+ * the node card now, there is no separate result card); a finished
+ * image/video task that carried NO media is not a success — mark it
+ * failed so it can be re-run instead of showing 已完成 with an empty card.
  */
 async function healResultMedia(ctx: Ctx, canvasId: number) {
   const db = ctx.db<typeof schema>();
@@ -250,55 +253,138 @@ async function healResultMedia(ctx: Ctx, canvasId: number) {
   const nodes = await db.select().from(schema.nodes)
     .where(eq(schema.nodes.canvasId, canvasId));
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const edges = await db.select().from(schema.edges)
-    .where(eq(schema.edges.canvasId, canvasId));
   for (const task of latestByNode.values()) {
     if (task.status !== "done") continue;
     const genNode = byId.get(task.nodeId);
     if (!genNode) continue;
-    const resultNodes = [
-      ...(task.resultNodeId && byId.get(task.resultNodeId) ? [byId.get(task.resultNodeId)!] : []),
-      ...edges.filter((e) => e.fromNodeId === task.nodeId)
-        .map((e) => byId.get(e.toNodeId))
-        .filter((n): n is (typeof nodes)[number] => !!n && n.type === "result"),
-    ].filter((n, i, arr) => arr.findIndex((x) => x.id === n.id) === i);
     if (task.mediaBlobKey) {
-      for (const n of [genNode, ...resultNodes]) {
-        if (!n.mediaBlobKey) {
-          await db.update(schema.nodes).set({
-            mediaBlobKey: task.mediaBlobKey, mediaMime: task.mediaMime,
-            status: "done", updatedAt: new Date(),
-          }).where(eq(schema.nodes.id, n.id));
-        }
+      if (!genNode.mediaBlobKey) {
+        await db.update(schema.nodes).set({
+          mediaBlobKey: task.mediaBlobKey, mediaMime: task.mediaMime,
+          status: "done", updatedAt: new Date(),
+        }).where(eq(schema.nodes.id, genNode.id));
       }
     } else if ((task.kind === "image_gen" || task.kind === "video") &&
-        genNode.status === "done" && !genNode.mediaBlobKey &&
-        resultNodes.every((n) => !n.mediaBlobKey)) {
-      const note = "⚠ 上次执行已结束但没有回传图片/视频文件，结果节点是空的，已标失败——请重新执行生成节点，回填时必须带 mediaBase64 文件。";
+        genNode.status === "done" && !genNode.mediaBlobKey) {
+      const note = "⚠ 上次执行已结束但没有回传图片/视频文件，节点卡片是空的，已标失败——请重新执行生成节点，回填时必须带 mediaBase64 文件。";
       await db.update(schema.tasks).set({ status: "failed", error: note, updatedAt: new Date() })
         .where(eq(schema.tasks.id, task.id));
-      for (const n of [genNode, ...resultNodes]) {
-        await db.update(schema.nodes).set({
-          status: "failed",
-          resultText: n.resultText.includes("没有回传") ? n.resultText : `${n.resultText}${n.resultText ? "\n\n" : ""}${note}`,
-          updatedAt: new Date(),
-        }).where(eq(schema.nodes.id, n.id));
-      }
+      await db.update(schema.nodes).set({
+        status: "failed",
+        resultText: genNode.resultText.includes("没有回传") ? genNode.resultText : `${genNode.resultText}${genNode.resultText ? "\n\n" : ""}${note}`,
+        updatedAt: new Date(),
+      }).where(eq(schema.nodes.id, genNode.id));
     }
   }
 }
 
-// 内置资源库：条目全部由用户在画布内上传（原图+缩略图存 blob 存储），
-// 公开版不带任何预置图片，空库起步。
 const LIBRARY_UPLOAD_PREFIX = "canvas-library://";
 const isCanvasUpload = (row: { sourcePath: string }) =>
   row.sourcePath.startsWith(LIBRARY_UPLOAD_PREFIX);
 
+/**
+ * 结果只住在生成节点自己的卡片里：节点卡片只展示目前的结果，不再
+ * 单独出来一个结果卡片。旧画布的结果节点打开/执行时合并回它的生成
+ * 节点：产出图/文本转回生成节点（生成节点已有产出时不覆盖），下游
+ * 连线改接到生成节点，下游内容里的 @[xx结果] 这类引用改写为生成
+ * 节点的名字，然后删掉结果节点。没有上游生成节点的结果节点转成
+ * 文本节点保留内容，不丢东西。
+ * 幂等：画布上没有结果节点时不写库。
+ */
+async function mergeResultNodes(ctx: Ctx, canvasId: number): Promise<number> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db.select().from(schema.nodes)
+    .where(eq(schema.nodes.canvasId, canvasId));
+  const resultRows = rows.filter((n) => n.type === "result");
+  if (!resultRows.length) return 0;
+  let edgeRows = await db.select().from(schema.edges)
+    .where(eq(schema.edges.canvasId, canvasId));
+  const byId = new Map(rows.map((n) => [n.id, n]));
+  let changed = 0;
+  for (const r of resultRows) {
+    const gen = edgeRows
+      .filter((e) => e.toNodeId === r.id)
+      .map((e) => byId.get(e.fromNodeId))
+      .find((n) => !!n && n.type !== "result" && n.id !== r.id);
+    if (!gen) {
+      // 独立结果节点（用户手动建的）：转文本节点，产出变内容保留。
+      await db.update(schema.nodes).set({
+        type: "text",
+        content: r.resultText.trim() ? r.resultText : r.content,
+        resultText: "",
+        status: r.status === "running" || r.status === "pending" ? "idle" : r.status,
+        updatedAt: new Date(),
+      }).where(eq(schema.nodes.id, r.id));
+      changed += 1;
+      continue;
+    }
+    // 产出转回生成节点（已有产出不覆盖，completeTask 本就双写）。
+    const patch: Partial<typeof schema.nodes.$inferInsert> = {};
+    if (r.mediaBlobKey && !gen.mediaBlobKey) {
+      patch.mediaBlobKey = r.mediaBlobKey;
+      patch.mediaMime = r.mediaMime;
+    }
+    if (r.resultText.trim() && !gen.resultText.trim()) {
+      patch.resultText = r.resultText;
+    }
+    if (gen.status === "idle" && (r.status === "done" || r.status === "failed")) {
+      patch.status = r.status;
+    }
+    if (Object.keys(patch).length) {
+      await db.update(schema.nodes).set({ ...patch, updatedAt: new Date() })
+        .where(eq(schema.nodes.id, gen.id));
+      Object.assign(gen, patch);
+    }
+    // 下游引用改指生成节点（内容里的 @[旧结果名] 与说明里的「旧结果名」）。
+    for (const n of rows) {
+      if (n.id === r.id) continue;
+      const nextContent = n.content.split(`@[${r.title}]`).join(`@[${gen.title}]`);
+      const nextDesc = n.description.split(`「${r.title}」`).join(`「${gen.title}」`);
+      if (nextContent !== n.content || nextDesc !== n.description) {
+        await db.update(schema.nodes).set({
+          content: nextContent, description: nextDesc, updatedAt: new Date(),
+        }).where(eq(schema.nodes.id, n.id));
+        n.content = nextContent;
+        n.description = nextDesc;
+      }
+    }
+    // 连线：入边删掉，出边改接到生成节点（去重、不自连）。
+    for (const e of edgeRows.filter((x) => x.toNodeId === r.id || x.fromNodeId === r.id)) {
+      if (e.fromNodeId === r.id && e.toNodeId !== gen.id && e.toNodeId !== r.id &&
+          !edgeRows.some((x) => x.fromNodeId === gen.id && x.toNodeId === e.toNodeId)) {
+        const [created] = await db.insert(schema.edges).values({
+          canvasId, fromNodeId: gen.id, toNodeId: e.toNodeId,
+        }).returning();
+        if (created) edgeRows = [...edgeRows, created];
+      }
+      await db.delete(schema.edges).where(eq(schema.edges.id, e.id));
+      edgeRows = edgeRows.filter((x) => x.id !== e.id);
+    }
+    await db.update(schema.tasks).set({ resultNodeId: gen.id })
+      .where(eq(schema.tasks.resultNodeId, r.id));
+    await db.delete(schema.nodes).where(eq(schema.nodes.id, r.id));
+    byId.delete(r.id);
+    changed += 1;
+  }
+  if (changed) ctx.invalidateQueries();
+  return changed;
+}
 /** Submit one executable node to Muse; shared by submitTask and workflow runs. */
 async function submitNodeCore(ctx: Ctx, nodeId: number) {
     const db = ctx.db<typeof schema>();
-  const [node] = await db.select().from(schema.nodes).where(eq(schema.nodes.id, nodeId));
+  let [node] = await db.select().from(schema.nodes).where(eq(schema.nodes.id, nodeId));
   if (!node) throw new Error("节点不存在");
+  // 旧结果卡片先合并回生成节点，引用解析与连线都按合并后的画布走。
+  try {
+    await mergeResultNodes(ctx, node.canvasId);
+    const [fresh] = await db.select().from(schema.nodes)
+      .where(eq(schema.nodes.id, nodeId));
+    if (!fresh) throw new Error("这个结果卡片已合并回它的生成节点，请对生成节点点执行，结果显示在生成节点卡片上");
+    node = fresh;
+  } catch (e) {
+    if (e instanceof Error && e.message.includes("已合并")) throw e;
+    /* 合并失败不挡执行 */
+  }
   if (node.type === "result" || node.type === "image") {
     throw new Error("这个节点不能执行，请对生图 / 视频 / 技能 / 文本节点点执行");
   }
@@ -322,7 +408,7 @@ async function submitNodeCore(ctx: Ctx, nodeId: number) {
     }
     frontier = next;
   }
-  // @[节点名] 引用（即梦式）：执行时把引用展开为上游节点的实际产出——
+  // @[节点名] 引用：执行时把引用展开为上游节点的实际产出——
   // 文本全文内嵌、图片给出文件定位——不再靠提示词里写「根据上游xxx」。
   const REF_RE = /@\[([^\]]{1,80})\]/g;
   const directUpstreamIds = allEdges
@@ -390,7 +476,8 @@ async function submitNodeCore(ctx: Ctx, nodeId: number) {
     });
   const prompt = expandRefs(node.content.trim(), 0);
   // 被 @ 引用节点的祖先（它的输入）不再重复塞背景：引用产出已包含其结果，
-  // 祖先原文重复进来只会稀释权重。直接连到本节点但未被 @ 的上游仍作背景保留。
+  // 祖先原文重复进来只会稀释权重。直接连到本节点但未被 @ 的上游仍作
+  // 背景保留。
   const referencedAncestors = new Set<number>();
   {
     let frontier = [...referenced.keys()];
@@ -430,38 +517,21 @@ async function submitNodeCore(ctx: Ctx, nodeId: number) {
   ).join("\n");
   if (!prompt && !upstream) throw new Error("先在节点或上游提示词节点里写点内容再执行");
 
-  // Reuse a downstream result node, otherwise create one to the right.
-  let resultNode = allEdges
-    .filter((e) => e.fromNodeId === node.id)
-    .map((e) => byId.get(e.toNodeId))
-    .find((n) => n?.type === "result");
-  if (!resultNode) {
-    const [created] = await db.insert(schema.nodes).values({
-      canvasId: node.canvasId, type: "result", title: `${node.title} · 结果`,
-      x: node.x + node.width + 90, y: node.y, status: "pending",
-    }).returning();
-    if (!created) throw new Error("创建结果节点失败");
-    resultNode = created;
-    await db.insert(schema.edges).values({
-      canvasId: node.canvasId, fromNodeId: node.id, toNodeId: created.id,
-    });
-  }
-
+  // 结果只回填到本节点自己的卡片，不再单独建结果卡片；生成中卡片
+  // 显示加载动画，旧产出保留到新产出回填覆盖。
   const callbackToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
   const [task] = await db.insert(schema.tasks).values({
-    canvasId: node.canvasId, nodeId: node.id, resultNodeId: resultNode.id,
+    canvasId: node.canvasId, nodeId: node.id, resultNodeId: node.id,
     kind: node.type, status: "pending", prompt, upstream, callbackToken,
   }).returning();
   if (!task) throw new Error("任务入队失败");
   await db.update(schema.nodes).set({ status: "running", updatedAt: new Date() })
     .where(eq(schema.nodes.id, node.id));
-  await db.update(schema.nodes).set({ status: "running", resultText: "", updatedAt: new Date() })
-    .where(eq(schema.nodes.id, resultNode.id));
 
   const kindGuide: Record<string, string> = {
     image_gen: "用你自带的生图能力（media.image_gen）按提示词生成图片；有上游参考图时把参考图一并传入。生成后把图片文件回填。",
     video: "用你自带的视频能力（media.generate_video）按提示词生成视频；有上游图片时作为首帧/参考传入。生成后把视频文件回填（文件过大无法回填时，至少回填说明文本与文件路径）。",
-    skill: `按技能「${node.skill || "（节点未指定，按内容判断）"}」的完整规范执行（先读对应 SKILL.md 与记忆中的现行规范），产出后把主要图片文件与文案/提示词文本回填。`,
+    skill: `按技能「${node.skill || "（节点未指定，按内容判断）"}」的完整规范执行（先读对应 SKILL.md），产出后把主要图片文件与文案/提示词文本回填。`,
     text: "直接完成这个文本任务（写作/改写/分析等），把结果文本回填。",
   };
   const message = [
@@ -475,7 +545,7 @@ async function submitNodeCore(ctx: Ctx, nodeId: number) {
       : []),
     upstream ? `未被 @ 引用的上游连线节点（仅作背景）：\n${upstream}` : "未被 @ 引用的上游连线节点：（无）",
     `执行方式：${kindGuide[node.type] ?? kindGuide.text}`,
-    `完成后必须回填：调用 artifact.invoke_action，slug="infinite-canvas"，action_name="completeTask"，args={"taskId":${task.id},"callbackToken":"${callbackToken}","resultText":"<结果说明/文案/提示词>","mediaBase64":{"$file":"<生成文件在工作区的路径>"},"mediaMime":"<如 image/png 或 video/mp4>"}。${node.type === "image_gen" || node.type === "video" ? "本节点是生成图片/视频节点：mediaBase64 必须带生成文件的 $file 路径，只回文本会被拒绝、结果节点不会显示图——生成后先确认文件在工作区，再回填。" : "纯文本结果可省略 mediaBase64/mediaMime。"}`,
+    `完成后必须回填：调用 artifact.invoke_action，slug="muse-canvas"，action_name="completeTask"，args={"taskId":${task.id},"callbackToken":"${callbackToken}","resultText":"<结果说明/文案/提示词>","mediaBase64":{"$file":"<生成文件在工作区的路径>"},"mediaMime":"<如 image/png 或 video/mp4>"}。${node.type === "image_gen" || node.type === "video" ? "本节点是生成图片/视频节点：mediaBase64 必须带生成文件的 $file 路径，只回文本会被拒绝、节点卡片不会显示图——生成后先确认文件在工作区，再回填到本节点卡片。" : "纯文本结果可省略 mediaBase64/mediaMime。"}`,
     `失败时调用同一 slug 的 failTask，args={"taskId":${task.id},"callbackToken":"${callbackToken}","error":"<失败原因>"}。`,
     "回填后简短报告即可，画布会自动刷新节点状态与结果。",
   ].join("\n\n");
@@ -488,19 +558,19 @@ async function submitNodeCore(ctx: Ctx, nodeId: number) {
   if (!spawned.ok) {
     await failTaskRow(ctx, task.id, `派任务失败：${spawned.error}`);
     ctx.invalidateQueries();
-    return { taskId: task.id, resultNodeId: resultNode.id, status: "failed" };
+    return { taskId: task.id, resultNodeId: node.id, status: "failed" };
   }
   await db.update(schema.tasks)
     .set({ status: "running", agentTaskId: spawned.taskId, updatedAt: new Date() })
     .where(eq(schema.tasks.id, task.id));
   ctx.invalidateQueries();
-  return { taskId: task.id, resultNodeId: resultNode.id, status: "running" };
+  return { taskId: task.id, resultNodeId: node.id, status: "running" };
 }
 
 /**
  * Advance a sequential workflow run after its current node completed:
  * submit the next queued node, pause before a video node when this run
- * already produced a preview (用户判对预览后再点运行才出视频), or finish.
+ * already produced a preview (用户确认预览后再点运行才出视频), or finish.
  */
 async function advanceWorkflow(ctx: Ctx, finishedNodeId: number, canvasId: number) {
   const db = ctx.db<typeof schema>();
@@ -523,7 +593,7 @@ async function advanceWorkflow(ctx: Ctx, finishedNodeId: number, canvasId: numbe
       await db.update(schema.workflowRuns).set({
         status: "paused", queue: JSON.stringify(queue), currentNodeId: null,
         executedCount,
-        error: `已按顺序执行到「${next.title}」前停下：先判预览，确认后再点左下角运行出视频`,
+        error: `已按顺序执行到「${next.title}」前停下：先确认前面的预览结果，确认后再点左下角运行出视频`,
         updatedAt: new Date(),
       }).where(eq(schema.workflowRuns.id, run.id));
       ctx.invalidateQueries();
@@ -567,6 +637,10 @@ export const Actions = {
       canvases: z.array(z.object({
         id: z.number(), name: z.string(),
         viewportX: z.number(), viewportY: z.number(), viewportScale: z.number(),
+        // 首页画布卡片：封面图（最近产出的图片）、节点数、最近打开/更新时间、执行中任务数。
+        coverUrl: z.string().nullable(), nodeCount: z.number(),
+        updatedAt: z.string(), lastOpenedAt: z.string().nullable(),
+        runningCount: z.number(),
       })),
       canvasId: z.number(),
       nodes: z.array(nodeOut),
@@ -594,8 +668,11 @@ export const Actions = {
       if (!current) throw new Error("没有可用画布");
       // 接回旧版选图改名断掉的 @引用（资源节点名恢复为被引用的名字）。
       try { await healBrokenResourceRefs(ctx, current.id); } catch { /* best-effort */ }
-      // 结果回填自愈：任务带了图但结果节点没图时补上；生图/视频任务没带
-      // 文件却标已完成时改标失败，不再出现「已完成但结果是空的」。
+      // 旧结果卡片合并回生成节点：结果只显示在生成节点自己的卡片上，
+      // 不再单独出来一个结果卡片（产出/连线/@引用一并改指）。
+      try { await mergeResultNodes(ctx, current.id); } catch { /* best-effort */ }
+      // 结果回填自愈：任务带了图但生成节点卡片没图时补上；生图/视频
+      // 任务没带文件却标已完成时改标失败，不再出现「已完成但卡片是空的」。
       try { await healResultMedia(ctx, current.id); } catch { /* best-effort */ }
       const nodeRows = await db.select().from(schema.nodes)
         .where(eq(schema.nodes.canvasId, current.id)).orderBy(asc(schema.nodes.id));
@@ -617,10 +694,35 @@ export const Actions = {
           itemById.set(item.id, item);
         }
       }
-      return {
-        canvases: canvases.map((c) => ({
+      // 首页卡片数据：每张画布的节点数、封面图（优先最近的生图结果，
+      // 其次最近的图片节点）、执行中任务数。一次轻量查询全画布汇总。
+      const allNodeMeta = await db.select({
+        canvasId: schema.nodes.canvasId, type: schema.nodes.type,
+        mediaBlobKey: schema.nodes.mediaBlobKey, mediaMime: schema.nodes.mediaMime,
+        updatedAt: schema.nodes.updatedAt,
+      }).from(schema.nodes);
+      const activeTaskRows = await db.select({
+        canvasId: schema.tasks.canvasId, status: schema.tasks.status,
+      }).from(schema.tasks)
+        .where(inArray(schema.tasks.status, ["pending", "running"]));
+      const canvasCards = await Promise.all(canvases.map(async (c) => {
+        const mine = allNodeMeta.filter((n) => n.canvasId === c.id);
+        const withImage = mine.filter((n) => n.mediaBlobKey && n.mediaMime?.startsWith("image/"));
+        const cover = [...withImage].sort((x, y) => {
+          const rank = (t: string) => (t === "image_gen" ? 0 : t === "video" ? 1 : 2);
+          return rank(x.type) - rank(y.type) || y.updatedAt.getTime() - x.updatedAt.getTime();
+        })[0];
+        return {
           id: c.id, name: c.name, viewportX: c.viewportX, viewportY: c.viewportY, viewportScale: c.viewportScale,
-        })),
+          coverUrl: await mediaUrl(ctx, cover?.mediaBlobKey ?? null),
+          nodeCount: mine.length,
+          updatedAt: c.updatedAt.toISOString(),
+          lastOpenedAt: c.lastOpenedAt?.toISOString() ?? null,
+          runningCount: activeTaskRows.filter((t) => t.canvasId === c.id).length,
+        };
+      }));
+      return {
+        canvases: canvasCards,
         canvasId: current.id,
         nodes: await Promise.all(nodeRows.map(async (n) => ({
           id: n.id, canvasId: n.canvasId, type: n.type, title: n.title,
@@ -737,6 +839,9 @@ export const Actions = {
       title: z.string().trim().min(1).max(80),
       description: z.string().max(4000).default(""),
       content: z.string().max(20000).default(""),
+      // 文本节点双击编辑「最终文本」时带入：只改卡片上展示的产出
+      // （resultText），不动编辑框里的模板原文（content）。不带 = 不动产出。
+      resultText: z.string().max(60000).optional(),
       skill: z.string().max(80).default(""),
       x: z.number(), y: z.number(),
       width: z.number().min(200).max(560).default(280),
@@ -749,6 +854,10 @@ export const Actions = {
         canvasId: args.canvasId, type: args.type, title: args.title,
         description: args.description, content: args.content,
         skill: args.skill, x: args.x, y: args.y, width: args.width, updatedAt: new Date(),
+        ...(args.resultText !== undefined
+          ? { resultText: args.resultText,
+              ...(args.resultText.trim() ? { status: "done" as const } : {}) }
+          : {}),
       };
       if (args.id) {
         const [existing] = await db.select().from(schema.nodes)
@@ -893,7 +1002,7 @@ export const Actions = {
   }),
 
   getLibrary: defineAction({
-    description: "读取画布内置资源库条目（穿搭/背景/姿势三分类，编号、名称、描述、缩略图与原图地址供大图预览），可按分类和关键词筛选；条目全部由用户在画布内上传。",
+    description: "读取画布内置穿搭/背景/姿势资源库条目（编号、名称、描述、缩略图与原图地址供大图预览），可按分类和关键词筛选；资源库出厂为空，条目全部由用户在画布内上传。",
     request: z.object({
       category: z.enum(["outfit", "background", "pose"]).optional(),
       query: z.string().max(100).default(""),
@@ -911,7 +1020,7 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const rows = await db.select().from(schema.libraryItems);
-      // Newest uploads first, then by code.
+      // Newest uploads first within each category.
       rows.sort((a, b) => a.category.localeCompare(b.category) ||
         Number(isCanvasUpload(b)) - Number(isCanvasUpload(a)) ||
         (isCanvasUpload(a) && isCanvasUpload(b)
@@ -929,7 +1038,6 @@ export const Actions = {
           id: r.id, category: r.category, code: r.code, title: r.title,
           description: r.description,
           thumbUrl: await mediaUrl(ctx, r.thumbBlobKey ?? r.originalBlobKey),
-          // 大图预览用原图；没有原图时退回缩略图，不留空。
           originalUrl: await mediaUrl(ctx, r.originalBlobKey ?? r.thumbBlobKey),
           uploaded: isCanvasUpload(r),
         }))),
@@ -1086,10 +1194,11 @@ export const Actions = {
       const [item] = await db.select().from(schema.libraryItems)
         .where(eq(schema.libraryItems.id, args.libraryItemId));
       if (!item) throw new Error("资源库条目不存在");
-      // 原图就在 blob 存储里，节点直接引用同一份，不复制。
-      const key = item.originalBlobKey ?? item.thumbBlobKey;
-      if (!key) throw new Error("这条资源库条目没有图片文件");
+      // The library original lives in blob storage; the node references
+      // it directly.
+      const key = item.originalBlobKey;
       const mimeType = item.mediaMime ?? "image/jpeg";
+      if (!key) throw new Error("资源库条目原图缺失，请删除后重新上传");
       const meta = {
         title: libraryLabel(item).slice(0, 80),
         description: item.description,
@@ -1142,7 +1251,6 @@ export const Actions = {
       return { id: row.id };
     },
   }),
-
 
   exportWorkflow: defineAction({
     description: "导出当前画布为工作流 JSON（节点、连线、名称、描述、内容、位置、资源库引用与结果文本），可下载保存后导入恢复。",
@@ -1210,6 +1318,7 @@ export const Actions = {
       let raw: unknown;
       try { raw = JSON.parse(args.json); } catch { throw new Error("导入失败：文件不是有效的 JSON"); }
       const fileSchema = z.object({
+        // Accept the current format plus the legacy pre-release one.
         format: z.enum(["infinite-canvas-workflow", "wu-xian-hua-bu-workflow"]).optional(),
         version: z.number().optional(),
         canvas: z.object({
@@ -1286,9 +1395,9 @@ export const Actions = {
             ?? libraryRows.find((r) => r.id === n.libraryItemId);
           if (!item) { missingResources += 1; continue; }
           try {
-            const key = item.originalBlobKey ?? item.thumbBlobKey;
-            if (!key) { missingResources += 1; continue; }
+            const key = item.originalBlobKey;
             const mimeType = item.mediaMime ?? "image/jpeg";
+            if (!key) { missingResources += 1; continue; }
             await db.update(schema.nodes).set({
               mediaBlobKey: key, mediaMime: mimeType, status: "done",
               sourceKind: item.category,
@@ -1313,6 +1422,8 @@ export const Actions = {
         edgeValues.push({ canvasId: canvas.id, fromNodeId: from, toNodeId: to });
       }
       if (edgeValues.length) await db.insert(schema.edges).values(edgeValues);
+      // 旧版 JSON 里的结果卡片合并回生成节点。
+      try { await mergeResultNodes(ctx, canvas.id); } catch { /* 打开画布时还会合并 */ }
       await markCanvasOpened(ctx, canvas.id);
       ctx.invalidateQueries();
       return {
@@ -1324,7 +1435,7 @@ export const Actions = {
   }),
 
   submitTask: defineAction({
-    description: "把一个生图/视频/技能/文本节点提交给 Muse 本人执行：入任务队列、派任务、结果自动回填到下游结果节点。",
+    description: "把一个生图/视频/技能/文本节点提交给 Muse 本人执行：入任务队列、派任务、结果自动回填到本节点自己的卡片。",
     request: z.object({ nodeId: z.number().int() }),
     response: z.object({ taskId: z.number(), resultNodeId: z.number(), status: z.string() }),
     async handler(ctx, args) {
@@ -1481,7 +1592,7 @@ export const Actions = {
   }),
 
   completeTask: defineAction({
-    description: "执行者回填任务结果：结果文本与图片/视频文件（base64 或 $file）；生图/视频任务必须带真实媒体文件，文件自动填入生成节点与下游结果节点并显示，只回文本会被拒绝。",
+    description: "执行者回填任务结果：结果文本与图片/视频文件（base64 或 $file）；生图/视频任务必须带真实媒体文件，文件自动填入生成节点自己的卡片并显示，只回文本会被拒绝。",
     request: z.object({
       taskId: z.number().int(),
       callbackToken: z.string().max(200).optional(),
@@ -1529,7 +1640,7 @@ export const Actions = {
         await ctx.blobs.put(blobKey, bytes, { contentType: mime });
       } else if (needsImage || needsVideo) {
         throw new Error(
-          `这是${needsImage ? "生图" : "视频"}任务，只回文本不算完成、结果节点不会显示${needsImage ? "图" : "视频"}：请带 mediaBase64={"$file":"<生成文件在工作区的路径>"} 重新调用 completeTask 回填文件`,
+          `这是${needsImage ? "生图" : "视频"}任务，只回文本不算完成、节点卡片不会显示${needsImage ? "图" : "视频"}：请带 mediaBase64={"$file":"<生成文件在工作区的路径>"} 重新调用 completeTask 回填文件`,
         );
       }
       await db.update(schema.tasks).set({
@@ -1537,58 +1648,18 @@ export const Actions = {
         ...(blobKey ? { mediaBlobKey: blobKey, mediaMime: mime } : {}),
         updatedAt: new Date(),
       }).where(eq(schema.tasks.id, task.id));
-      // 生成节点本身也填上产出图，和结果节点同图显示。
+      // 产出只填回生成节点自己的卡片，不再单独出结果卡片；旧任务
+      // 带的下游结果卡片顺手合并掉。
       await db.update(schema.nodes).set({
         status: "done", resultText: args.resultText,
         ...(blobKey ? { mediaBlobKey: blobKey, mediaMime: mime } : {}),
         updatedAt: new Date(),
       }).where(eq(schema.nodes.id, task.nodeId));
-      // 结果节点：优先任务记录的，其次下游连线的结果节点；都没有就新建
-      // 一个连上，保证产出一定有地方显示。
-      const canvasNodes = await db.select().from(schema.nodes)
-        .where(eq(schema.nodes.canvasId, task.canvasId));
-      const byId = new Map(canvasNodes.map((n) => [n.id, n]));
-      const canvasEdges = await db.select().from(schema.edges)
-        .where(eq(schema.edges.canvasId, task.canvasId));
-      let resultNode = (task.resultNodeId ? byId.get(task.resultNodeId) : undefined)
-        ?? canvasEdges.filter((e) => e.fromNodeId === task.nodeId)
-          .map((e) => byId.get(e.toNodeId))
-          .find((n) => n?.type === "result");
-      if (!resultNode) {
-        const genNode = byId.get(task.nodeId);
-        const [created] = await db.insert(schema.nodes).values({
-          canvasId: task.canvasId, type: "result",
-          title: `${genNode?.title ?? "生成"} · 结果`,
-          x: (genNode?.x ?? 120) + (genNode?.width ?? 340) + 90,
-          y: genNode?.y ?? 120, status: "done",
-        }).returning();
-        if (created) {
-          resultNode = created;
-          await db.insert(schema.edges).values({
-            canvasId: task.canvasId, fromNodeId: task.nodeId, toNodeId: created.id,
-          });
-          await db.update(schema.tasks).set({ resultNodeId: created.id })
-            .where(eq(schema.tasks.id, task.id));
-        }
-      }
-      // 同步所有下游结果节点（连了多个时每个都该显示产出，不留空盒子）。
-      const resultTargets = [
-        ...(resultNode ? [resultNode] : []),
-        ...canvasEdges.filter((e) => e.fromNodeId === task.nodeId)
-          .map((e) => byId.get(e.toNodeId))
-          .filter((n): n is (typeof canvasNodes)[number] => !!n && n.type === "result"),
-      ].filter((n, i, arr) => arr.findIndex((x) => x.id === n.id) === i);
-      for (const target of resultTargets) {
-        await db.update(schema.nodes).set({
-          status: "done", resultText: args.resultText,
-          ...(blobKey ? { mediaBlobKey: blobKey, mediaMime: mime } : {}),
-          updatedAt: new Date(),
-        }).where(eq(schema.nodes.id, target.id));
-      }
+      try { await mergeResultNodes(ctx, task.canvasId); } catch { /* 合并失败打开画布时再合并 */ }
       ctx.invalidateQueries();
       try { await advanceWorkflow(ctx, task.nodeId, task.canvasId); } catch { /* 推进失败不影响回填 */ }
       return {
-        ok: true, resultNodeId: resultNode?.id ?? null,
+        ok: true, resultNodeId: task.nodeId,
         mediaBlobKey: blobKey, mediaMime: mime,
       };
     },
